@@ -44,7 +44,11 @@ from django.db.models import Q
 from projectOwner.serializer import ProjectSerializer
 from .models import Project, InvestmentOffer,Investor
 from .serializer import InvestmentOfferCreateSerializer
-
+from django.utils import timezone
+import datetime
+from django.db.models import Q
+from rest_framework.views import APIView
+from rest_framework.response import Response
 # عرض جميع المحادثات
 class ConversationsListAPIView(APIView):
     permission_classes = [IsAuthenticated]
@@ -52,71 +56,95 @@ class ConversationsListAPIView(APIView):
     def get(self, request):
         user = request.user
 
-        if user.role == 'investor':
-            try:
-                investor = user.investor
-            except Investor.DoesNotExist:
-                return Response({'detail': 'Investor profile not found.'}, status=404)
-
-            offers = InvestmentOffer.objects.filter(investor=investor)
-        
-        elif user.role == 'owner':
-            offers = InvestmentOffer.objects.filter(project__owner__user=user)
-        
-        else:
-            return Response({'detail': 'Unauthorized'}, status=403)
-
-        negotiations = Negotiation.objects.filter(offer__in=offers)
-
-        last_msgs = negotiations.values('offer_id').annotate(last_timestamp=Max('timestamp'))
-
         conversations = []
-        for item in last_msgs:
-            offer_id = item['offer_id']
-            last_time = item['last_timestamp']
 
-            last_msg = Negotiation.objects.filter(
-                offer_id=offer_id,
-                timestamp=last_time
-            ).first()
+        if user.role == 'owner':
+            # جميع العروض التي تخص مشاريع صاحب المشروع
+            offers = InvestmentOffer.objects.filter(project__owner__user=user)
 
-            offer = last_msg.offer
-            project = offer.project
+            for offer in offers:
+                # آخر رسالة مرتبطة بهذا العرض
+                last_msg = offer.messages.order_by('-timestamp').first()  # related_name="messages" في Negotiation
 
-            if user.role == 'investor':
-                other_user = offer.project.owner.user
-                try:
-                    profile_picture = request.build_absolute_uri(other_user.project_owner_profile.profile_picture.url) \
-                        if other_user.project_owner_profile.profile_picture else None
-                except:
-                    profile_picture = None
-            else:
+                # عدد الرسائل المرسلة من صاحب المشروع (Owner) في هذا العرض
+                owner_started = offer.messages.filter(sender=user).exists()
+
+                # هل هناك رسائل غير مقروءة من الطرف الآخر؟
+                unread_exists = offer.messages.filter(is_read=False).exclude(sender=user).exists()
+
                 other_user = offer.investor.user
+
                 try:
                     profile_picture = request.build_absolute_uri(other_user.investor.profile_picture.url) \
                         if other_user.investor.profile_picture else None
                 except:
                     profile_picture = None
 
+                conversations.append({
+                    'offer_id': offer.id,
+                    'other_user_id': other_user.id,
+                    'other_user_full_name': other_user.full_name,
+                    'last_message': last_msg.message if last_msg else "",
+                    'last_message_time': last_msg.timestamp if last_msg else None,
+                    'is_read': not unread_exists,
+                    'project_title': offer.project.title,
+                    'profile_picture': profile_picture,
+                })
 
-            unread_exists = Negotiation.objects.filter(
-                offer_id=offer_id,
-                is_read=False
-            ).exclude(sender=user).exists()
+        elif user.role == 'investor':
+            try:
+                investor = user.investor
+            except Investor.DoesNotExist:
+                return Response({'detail': 'Investor profile not found.'}, status=404)
 
-            conversations.append({
-                'offer_id': offer_id,
-                'other_user_id': other_user.id,
-                'other_user_full_name': other_user.full_name,
-                'last_message': last_msg.message,
-                'last_message_time': last_msg.timestamp,
-                'is_read': not unread_exists,
-                'project_title': project.title,
-                'profile_picture': request.build_absolute_uri(profile_picture) if profile_picture else None
-            })
+            # كل عروض المستثمر
+            offers = InvestmentOffer.objects.filter(investor=investor)
 
+            for offer in offers:
+                # آخر رسالة مرتبطة بهذا العرض
+                last_msg = offer.messages.order_by('-timestamp').first()
 
-        conversations.sort(key=lambda x: x['last_message_time'], reverse=True)
+                # هل بدأ صاحب المشروع الرسائل؟
+                owner_started = offer.messages.filter(sender=offer.project.owner.user).exists()
+
+                # فقط إذا بدأ صاحب المشروع المحادثة، أظهرها
+                if not owner_started:
+                    continue
+
+                unread_exists = offer.messages.filter(is_read=False).exclude(sender=user).exists()
+
+                other_user = offer.project.owner.user
+
+                try:
+                    profile_picture = request.build_absolute_uri(other_user.project_owner_profile.profile_picture.url) \
+                        if other_user.project_owner_profile.profile_picture else None
+                except:
+                    profile_picture = None
+
+                conversations.append({
+                    'offer_id': offer.id,
+                    'other_user_id': other_user.id,
+                    'other_user_full_name': other_user.full_name,
+                    'last_message': last_msg.message if last_msg else "",
+                    'last_message_time': last_msg.timestamp if last_msg else None,
+                    'is_read': not unread_exists,
+                    'project_title': offer.project.title,
+                    'profile_picture': profile_picture,
+                })
+
+        else:
+            return Response({'detail': 'Unauthorized'}, status=403)
+
+        # ترتيب المحادثات حسب آخر رسالة (التواريخ التي None تعتبر قديمة جدًا)
+        def get_sort_key(x):
+            dt = x['last_message_time']
+            if dt is None:
+                return timezone.make_aware(datetime.datetime.min)
+            if timezone.is_naive(dt):
+                dt = timezone.make_aware(dt)
+            return dt
+
+        conversations.sort(key=get_sort_key, reverse=True)
 
         return Response(conversations)
 
@@ -284,7 +312,8 @@ class CreateInvestmentOfferView(generics.CreateAPIView):
 
 class FilteredProjectList(APIView):
     def get(self, request):
-        projects = Project.objects.filter(status='active')
+        # فلترة المشاريع التي حالتها active أو under_negotiation
+        projects = Project.objects.filter(Q(status='active') | Q(status='under_negotiation'))
 
         category = request.GET.get('category')
         readiness_level = request.GET.get('readiness_level')
@@ -303,14 +332,14 @@ class FilteredProjectList(APIView):
 
         # فلتر التمويل
         if min_funding:
-            projects = projects.filter(feasibility_study__funding_required__gte=min_funding)
+            projects = projects.filter(feasibility_study_funding_required_gte=min_funding)
 
         if max_funding:
-            projects = projects.filter(feasibility_study__funding_required__lte=max_funding)
+            projects = projects.filter(feasibility_study_funding_required_lte=max_funding)
 
         # فلتر فترة استرداد رأس المال
         if max_roi_period:
-            projects = projects.filter(feasibility_study__roi_period_months__lte=max_roi_period)
+            projects = projects.filter(feasibility_study_roi_period_months_lte=max_roi_period)
 
         # ترتيب النتائج
         if sort_by == 'newest':
@@ -417,7 +446,7 @@ class RejectOfferView(APIView):
 
         offer.status = 'rejected'
         offer.rejection_reason = 'owner_rejected'  # إذا عندك الحقل في الموديل
-        offer.save(update_fields=['status', 'rejection_reason'])
+        offer.save(update_fields=['status'])
 
         # إشعار المستثمر بأن العرض رفضه صاحب المشروع
         message = f"Your investment offer for the project '{offer.project.title}' has been rejected by the project owner."

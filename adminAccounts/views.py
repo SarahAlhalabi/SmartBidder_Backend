@@ -125,22 +125,30 @@ class ListProjectsView(generics.ListAPIView):
             queryset = queryset.filter(status=status_param)
         return queryset
 
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context.update({"request": self.request})
+        return context
+
 #عرض تفاصيل مشروع مع امكانيه التعديل عالحاله تبعو
 class ProjectDetailAdminView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = [permissions.IsAdminUser]
     queryset = Project.objects.all().select_related('feasibility_study')
     serializer_class = ProjectDetailSerializer
 
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context.update({"request": self.request})
+        return context
+
     def patch(self, request, *args, **kwargs):
         project = self.get_object()
         feasibility = getattr(project, 'feasibility_study', None)
 
-        # تحديث معلومات المشروع
         project_serializer = ProjectUpdateSerializer(project, data=request.data, partial=True)
         project_serializer.is_valid(raise_exception=True)
         project_serializer.save()
 
-        # تحديث دراسة الجدوى إذا تم تمريرها
         feasibility_data = request.data.get('feasibility_study')
         if feasibility and feasibility_data:
             feasibility_serializer = FeasibilityStudySerializer(feasibility, data=feasibility_data, partial=True)

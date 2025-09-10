@@ -244,7 +244,8 @@ class ImportantAdminNotificationsView(generics.ListAPIView):
             "Project updated",
             "new account created",
             "score reached",
-            
+            "📢 New Project Submitted for Review",  # ✅ أضف هذا السطر
+            "AI Score",                            # ✅ أضف هذا السطر لمطابقة تفاصيل السكور
         ]
         
         query = reduce(lambda q1, q2: q1 | q2,
@@ -252,6 +253,7 @@ class ImportantAdminNotificationsView(generics.ListAPIView):
         
         qs = Notification.objects.filter(user=user).filter(query).order_by('-created_at')
         return qs
+
 
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -319,7 +321,9 @@ from accounts.models import Notification
 from django.contrib.auth import get_user_model
 import httpx
 
-User = get_user_model()
+from projectOwner.models import FeasibilityStudy
+
+
 
 
 
@@ -329,15 +333,25 @@ class CreateProjectView(generics.CreateAPIView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def perform_create(self, serializer):
+        print("🔥 perform_create() CALLED 🔥")
+
         owner = get_object_or_404(ProjectOwner, user=self.request.user)
         project = serializer.save(owner=owner, status='pending')
+        print("🟢 Project created with ID:", project.id)
 
-        # AI evaluation
         self.ai_score = None
         self.ai_comment = None
 
-        feasibility = getattr(project, "feasibility_study", None)
-        if not feasibility:
+        # ✅ تأكد أن FeasibilityStudy موجود، وإن لم يكن، أنشئه بشكل افتراضي
+        feasibility, created = FeasibilityStudy.objects.get_or_create(project=project)
+        if created:
+            print("🆕 Created empty FeasibilityStudy for project.")
+        else:
+            print("📄 Found existing FeasibilityStudy.")
+
+        # تأكد أن الحقول الضرورية موجودة قبل المتابعة
+        if not feasibility.funding_required or not feasibility.expected_monthly_revenue:
+            print("⚠️ Feasibility data incomplete, skipping AI evaluation.")
             return
 
         ai_payload = {
@@ -356,29 +370,29 @@ class CreateProjectView(generics.CreateAPIView):
         }
 
         try:
+            print("🚀 Sending payload to AI service:", ai_payload)
+
             ai_res = httpx.post("http://127.0.0.1:8005/evaluate-project", json=ai_payload, timeout=30.0)
+
+            print("📬 AI Response:", ai_res.status_code, ai_res.text)
 
             if ai_res.status_code == 200:
                 result = ai_res.json()
                 self.ai_score = result.get("score")
                 self.ai_comment = result.get("message")
+                print(f"✅ Final AI Score: {self.ai_score}, Comment: {self.ai_comment}")
 
-                # تحديث السكور داخل feasibility study (اختياري)
-                if self.ai_score is not None:
-                    feasibility.ai_score = self.ai_score
-                    feasibility.save(update_fields=['ai_score'])
+                feasibility.ai_score = self.ai_score
+                feasibility.save(update_fields=['ai_score'])
 
-                # إرسال إشعار للأدمن
-                if self.ai_score is not None and self.ai_comment:
-                    admins = User.objects.filter(role='admin')
-                    for admin in admins:
-                        Notification.objects.create(
-                            user=admin,
-                            message=f"مشروع جديد '{project.title}' تم تقييمه بسكور {self.ai_score} وملاحظة: {self.ai_comment}"
-                        )
-
+                admins = User.objects.filter(role='admin')
+                for admin in admins:
+                    Notification.objects.create(
+                        user=admin,
+                        message=f"مشروع جديد '{project.title}' تم تقييمه بسكور {self.ai_score} وملاحظة: {self.ai_comment}"
+                    )
         except Exception as e:
-            print("⚠ AI Evaluation Error:", str(e))
+            print("❌ Exception during AI evaluation:", str(e))
 
     def create(self, request, *args, **kwargs):
         response = super().create(request, *args, **kwargs)
@@ -389,6 +403,8 @@ class CreateProjectView(generics.CreateAPIView):
             response.data["ai_comment"] = self.ai_comment
 
         return response
+
+
 
 
 
@@ -449,3 +465,13 @@ class RejectUserView(APIView):
             return Response({"message": "User rejected and deleted successfully."})
         except User.DoesNotExist:
             return Response({"error": "User not found."}, status=404)
+from .serializer import NewUserDetailSerializer
+class NewUserDetailView(generics.RetrieveAPIView):
+    serializer_class = NewUserDetailSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    
+    def get_queryset(self):
+        user = self.request.user
+        if user.role != 'admin':
+            return User.objects.none()
+        return User.objects.all()

@@ -185,11 +185,7 @@ def notify_admin_feasibility_edited(sender, instance, created, **kwargs):
         if str(old_value) != str(new_value):
             changes.append(f"✏ Field '{field}' changed from '{old_value}' to '{new_value}'")
 
-    if changes:
-        project_title = instance.project.title if instance.project else "Unknown project"
-        message = f"🔔 Feasibility study for project '{project_title}' has been updated:\n" + "\n".join(changes)
-        for admin in get_admin_users():
-            Notification.objects.create(user=admin, message=message)
+
 
 #يلي فوق كلو وقت يعدل مشروغ
 

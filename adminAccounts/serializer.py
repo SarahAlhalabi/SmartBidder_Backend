@@ -162,13 +162,20 @@ class ProjectOwnerBasicSerializer(serializers.ModelSerializer):
 
 class ProjectListSerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
+    image_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
-        fields = ['id', 'title', 'status', 'category', 'readiness_level', 'created_at', 'owner']
+        fields = ['id', 'title', 'status', 'category', 'readiness_level', 'created_at', 'owner', 'image_url']
 
     def get_owner(self, obj):
         return ProjectOwnerBasicSerializer(obj.owner.user).data
+
+    def get_image_url(self, obj):
+        request = self.context.get('request')
+        if obj.image:
+            return request.build_absolute_uri(obj.image.url) if request else obj.image.url
+        return None
 
 
 class FeasibilityStudySerializer(serializers.ModelSerializer):
@@ -180,13 +187,20 @@ class FeasibilityStudySerializer(serializers.ModelSerializer):
 class ProjectDetailSerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
     feasibility_study = FeasibilityStudySerializer(read_only=True)
+    image_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
-        fields = '__all__'
+        fields = '__all__'  # أو حدد الحقول التي تريدها + 'image_url'
 
     def get_owner(self, obj):
         return ProjectOwnerBasicSerializer(obj.owner.user).data
+
+    def get_image_url(self, obj):
+        request = self.context.get('request')
+        if obj.image:
+            return request.build_absolute_uri(obj.image.url) if request else obj.image.url
+        return None
 
 
 class ProjectUpdateSerializer(serializers.ModelSerializer):

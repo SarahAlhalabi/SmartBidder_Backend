@@ -78,6 +78,8 @@ class FeasibilityStudy(models.Model):
     growth_opportunity = models.TextField()  # وصف لفرصة النمو
     created_at = models.DateTimeField(auto_now_add=True)
     ai_score = models.FloatField(null=True, blank=True)
+    ai_comment = models.TextField(null=True, blank=True)  # ✅ NEW FIELD
+
     market_potential = models.FloatField(default=0)    # فرصة السوق - يتم حسابها تلقائيًا
     risk_assessment = models.FloatField(default=0)     # تقييم المخاطر - يتم حسابه تلقائيًا
     competitive_edge = models.FloatField(default=0)    # الميزة التنافسية - يتم حسابها تلقائيًا

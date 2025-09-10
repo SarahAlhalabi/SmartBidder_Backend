@@ -62,3 +62,8 @@ def notify_admins_on_new_complaint(sender, instance, created, **kwargs):
                 user=admin,
                 message=f"A new complaint was submitted by {instance.complainant.full_name} against {instance.defendant.full_name}."
             )
+
+from django.db.models.signals import post_save
+from django.dispatch import receiver
+from projectOwner.models import Project, FeasibilityStudy
+

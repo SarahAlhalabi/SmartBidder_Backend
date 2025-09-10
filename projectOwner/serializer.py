@@ -118,6 +118,7 @@ class OfferStatusUpdateSerializer(serializers.ModelSerializer):
 
 class ProjectOwnerUpdateSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(source='user.full_name', required=False)
+    username = serializers.CharField(source='user.username', required=False)
     email = serializers.EmailField(source='user.email', required=False)
     phone_number = serializers.CharField(source='user.phone_number', required=False)
 
@@ -125,6 +126,7 @@ class ProjectOwnerUpdateSerializer(serializers.ModelSerializer):
         model = ProjectOwner
         fields = [
             'full_name',
+            'username',
             'email',
             'phone_number',
             'bio',
@@ -289,3 +291,24 @@ class ProjectWithFeasibilitySerializer(serializers.ModelSerializer):
         return instance
 
 # serializers.py
+
+from rest_framework import serializers
+from .models import Project, FeasibilityStudy
+
+class FeasibilityStudySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = FeasibilityStudy
+        fields = '__all__'
+
+class ProjectSerializer(serializers.ModelSerializer):
+    feasibility_study = FeasibilityStudySerializer()
+
+    class Meta:
+        model = Project
+        fields = '__all__'
+
+    def create(self, validated_data):
+        feasibility_data = validated_data.pop('feasibility_study')
+        project = Project.objects.create(**validated_data)
+        FeasibilityStudy.objects.create(project=project, **feasibility_data)
+        return project

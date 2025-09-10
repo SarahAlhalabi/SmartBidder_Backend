@@ -1,4 +1,5 @@
 from django.shortcuts import render
+import requests
 from rest_framework.parsers import MultiPartParser, FormParser,JSONParser
 from django.shortcuts import get_object_or_404
 from .serializer import ProjectSerializer
@@ -381,3 +382,200 @@ class TopProjectOwnersAPIView(APIView):
         owners = ProjectOwner.objects.filter(rating_score__gt=0).order_by('-rating_score')[:5]
         serializer = ProjectOwnerSerializer(owners, many=True, context={'request': request})
         return Response(serializer.data)
+
+
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from .models import Project
+from .serializer import ProjectSerializer
+
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from django.core.files.base import ContentFile
+from .models import Project, FeasibilityStudy
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from .models import Project, FeasibilityStudy
+from .models import ProjectOwner
+def get_admin_users():
+    return User.objects.filter(role='admin', is_active=True)
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def create_project_with_ai_evaluation(request):
+    from accounts.models import Notification
+
+    # ✅ الحصول على صاحب المشروع
+    try:
+        project_owner = ProjectOwner.objects.get(user=request.user)
+    except ProjectOwner.DoesNotExist:
+        return Response(
+            {"error": "User has no associated ProjectOwner profile."},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    # ✅ استقبال الحقول
+    title = request.data.get('title')
+    description = request.data.get('description')
+    idea_summary = request.data.get('idea_summary', '')
+    problem_solving = request.data.get('problem_solving', '')
+    category = request.data.get('category', '')
+    readiness_level = request.data.get('readiness_level', '')
+
+    funding_required = request.data.get('funding_required')
+    marketing_investment_percentage = request.data.get('marketing_investment_percentage')
+    team_investment_percentage = request.data.get('team_investment_percentage')
+    expected_monthly_revenue = request.data.get('expected_monthly_revenue')
+    roi_period_months = request.data.get('roi_period_months')
+    expected_profit_margin = request.data.get('expected_profit_margin')
+    growth_opportunity = request.data.get('growth_opportunity')
+    current_revenue = request.data.get('current_revenue')
+
+    # ✅ التحقق من الحقول المطلوبة
+    if not title or not description or not funding_required or not roi_period_months:
+        return Response(
+            {"error": "Missing required fields: title, description, funding_required, roi_period_months"},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    try:
+        # ✅ إنشاء المشروع
+        project = Project.objects.create(
+            owner=project_owner,
+            title=title,
+            description=description,
+            idea_summary=idea_summary,
+            problem_solving=problem_solving,
+            category=category,
+            readiness_level=readiness_level
+        )
+
+        # ✅ إنشاء الجدوى
+        feasibility = FeasibilityStudy.objects.create(
+            project=project,
+            funding_required=float(funding_required),
+            marketing_investment_percentage=int(marketing_investment_percentage) if marketing_investment_percentage else 0,
+            team_investment_percentage=int(team_investment_percentage) if team_investment_percentage else 0,
+            expected_monthly_revenue=str(expected_monthly_revenue),
+            roi_period_months=int(roi_period_months),
+            expected_profit_margin=str(expected_profit_margin),
+            growth_opportunity=growth_opportunity,
+            current_revenue=float(current_revenue) if current_revenue else None
+        )
+
+        # ✅ استدعاء الـ AI
+        import requests
+        try:
+            ai_data = {
+                "title": project.title,
+                "description": project.description,
+                "idea_summary": project.idea_summary,
+                "problem_solving": project.problem_solving,
+                "category": project.category,
+                "readiness_level": project.readiness_level,
+                "funding_required": float(feasibility.funding_required),
+                "current_revenue": float(feasibility.current_revenue) if feasibility.current_revenue else None,
+                "expected_monthly_revenue": feasibility.expected_monthly_revenue,
+                "expected_profit_margin": feasibility.expected_profit_margin,
+                "roi_period_months": feasibility.roi_period_months,
+                "growth_opportunity": feasibility.growth_opportunity,
+            }
+
+            response = requests.post("http://localhost:8005/evaluate-project", json=ai_data, timeout=15)
+            if response.status_code == 200:
+                result = response.json()
+                score = result.get("score")
+                comment = result.get("comment", "")
+
+                feasibility.ai_score = float(score)
+                feasibility.ai_comment = comment
+                feasibility.save()
+
+                # ✅ إشعار الأدمن (يحتوي فقط على السكور والكومنت مع رابط التفاصيل)
+                admins = get_admin_users()
+                for admin in admins:
+                    Notification.objects.create(
+                        user=admin,
+                        message=(
+                            f"📢 New Project Submitted for Review\n"
+                            f"🤖 AI Score: {feasibility.ai_score}\n"
+                            f"🧠 AI Comment: {feasibility.ai_comment}\n"
+                            f"🔎 View Details: /admin/project-details/{project.id}"
+                        )
+                    )
+            else:
+                feasibility.ai_score = 50.0
+                feasibility.ai_comment = "AI evaluation failed, default score assigned."
+                feasibility.save()
+
+        except Exception as e:
+            print(f"❌ AI Error: {str(e)}")
+            feasibility.ai_score = 50.0
+            feasibility.ai_comment = "AI evaluation error, default score assigned."
+            feasibility.save()
+
+        # ✅ إرجاع البيانات كاملة للفرونت
+        return Response({
+            "id": project.id,
+            "title": project.title,
+            "description": project.description,
+            "idea_summary": project.idea_summary,
+            "problem_solving": project.problem_solving,
+            "category": project.category,
+            "readiness_level": project.readiness_level,
+            "funding_required": feasibility.funding_required,
+            "current_revenue": feasibility.current_revenue,
+            "marketing_investment_percentage": feasibility.marketing_investment_percentage,
+            "team_investment_percentage": feasibility.team_investment_percentage,
+            "expected_monthly_revenue": feasibility.expected_monthly_revenue,
+            "roi_period_months": feasibility.roi_period_months,
+            "expected_profit_margin": feasibility.expected_profit_margin,
+            "growth_opportunity": feasibility.growth_opportunity,
+            "ai_score": feasibility.ai_score,
+            "ai_comment": feasibility.ai_comment,
+            "message": "Project created and evaluated successfully."
+        }, status=status.HTTP_201_CREATED)
+
+    except Exception as e:
+        print("❌ Error creating project:", str(e))
+        return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_project_details(request, project_id):
+    """إرجاع تفاصيل المشروع للأدمن عند الضغط على View Details"""
+    try:
+        project = Project.objects.get(id=project_id)
+        feasibility = project.feasibility_study
+
+        return Response({
+            "owner": {
+                "full_name": project.owner.user.full_name,
+                "email": project.owner.user.email,
+                "phone": project.owner.user.phone_number,
+            },
+            "title": project.title,
+            "description": project.description,
+            "idea_summary": project.idea_summary,
+            "problem_solving": project.problem_solving,
+            "category": project.get_category_display(),
+            "readiness_level": project.get_readiness_level_display(),
+            "funding_required": feasibility.funding_required,
+            "current_revenue": feasibility.current_revenue,
+            "marketing_investment_percentage": feasibility.marketing_investment_percentage,
+            "team_investment_percentage": feasibility.team_investment_percentage,
+            "expected_monthly_revenue": feasibility.expected_monthly_revenue,
+            "roi_period_months": feasibility.roi_period_months,
+            "expected_profit_margin": feasibility.expected_profit_margin,
+            "growth_opportunity": feasibility.growth_opportunity,
+            "ai_score": feasibility.ai_score,
+            "ai_comment": feasibility.ai_comment
+        })
+    except Project.DoesNotExist:
+        return Response({"error": "Project not found."}, status=404)

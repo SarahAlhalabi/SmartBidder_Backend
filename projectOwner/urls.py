@@ -13,8 +13,9 @@ from .views import CapitalRecoveryHealthAPIView
 from .views import ProjectStrengthsWeaknessesAPIView
 from .views import ReadinessAlignmentAPIView
 from .views import  TopProjectOwnersAPIView,CostToRevenueAnalysisView
-
-from .views import MyProjectsListView, MyProjectUpdateView
+from django.urls import path
+from . import views
+from .views import MyProjectsListView, MyProjectUpdateView,get_project_details
 urlpatterns = [
     path('projectowner/projects/add/', CreateProjectView.as_view(), name='add-project'),
     path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
@@ -36,8 +37,10 @@ urlpatterns = [
     path('project/<int:project_id>/strengths-weaknesses/', ProjectStrengthsWeaknessesAPIView.as_view()),
     path('project/<int:project_id>/readiness-alignment/', ReadinessAlignmentAPIView.as_view(), name='readiness-alignment'),
     path('top-project-owners/', TopProjectOwnersAPIView.as_view(), name='top-project-owners'),
-    path('project/<int:project_id>/cost-to-revenue-analysis/', CostToRevenueAnalysisView.as_view(), name='cost-to-revenue-analysis')
+    path('project/<int:project_id>/cost-to-revenue-analysis/', CostToRevenueAnalysisView.as_view(), name='cost-to-revenue-analysis'),
+    path('projects/add/', views.create_project_with_ai_evaluation, name='create-project'),
+    path('projects/<int:project_id>/details/', get_project_details, name='get_project_details')
 
-#http://127.0.0.1:8000/projectowner/project/<int:project_id>/cost-to-revenue-analysis/ 1
+#http://127.0.0.1:8000/projectowner/projects/<int:project_id>/details/ 1
 
 ]
